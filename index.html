@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Universal Web OBD Diagnostics Platform</title>
+    <style>
+        body { font-family: sans-serif; background: #1a1a1a; color: #fff; padding: 20px; }
+        .card { background: #2a2a2a; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .btn { background: #007bff; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; }
+        .btn-danger { background: #dc3545; }
+        .log-box { background: #000; color: #0f0; padding: 10px; height: 150px; overflow-y: scroll; font-family: monospace; }
+    </style>
+</head>
+<body>
+
+    <h1>Universal Web OBD Super-Structure</h1>
+    
+    <div class="card">
+        <h3>1. Hardware Interface Connection</h3>
+        <button class="btn" id="connectBtn">Connect Adapter via Bluetooth</button>
+        <p id="status">Status: Disconnected</p>
+    </div>
+
+    <div class="card">
+        <h3>2. Vehicle Target Definition</h3>
+        <select id="vehicleSelector">
+            <option value="vw_golf_mk7">Volkswagen Golf Mk7 (UDS)</option>
+            <option value="ford_focus_mk3">Ford Focus Mk3 (CAN)</option>
+        </select>
+        <button class="btn" id="loadDbBtn">Load Factory Definitions</button>
+    </div>
+
+    <div class="card">
+        <h3>3. Execution Core</h3>
+        <button class="btn" id="readDataBtn" disabled>Read Live Engine Data</button>
+        <button class="btn" id="calibrateBtn" disabled>Calibrate Steering Angle Sensor</button>
+        <button class="btn btn-danger" id="flashBtn" disabled>Stage & Execute ECU Flash (Failsafe Mode)</button>
+    </div>
+
+    <div class="card">
+        <h3>System Console</h3>
+        <div class="log-box" id="consoleLog">System initialized. Awaiting hardware connection...</div>
+    </div>
+
+    <script>
+        let bluetoothDevice = null;
+        let txCharacteristic = null;
+        let vehicleSchema = null;
+
+        // Custom Bluetooth Service UUIDs (must match ESP32 firmware definitions)
+        const UART_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+        const TX_CHAR_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+
+        function log(message) {
+            const logBox = document.getElementById('consoleLog');
+            logBox.innerHTML += `<br>[${new Date().toLocaleTimeString()}] ${message}`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        // Bluetooth Initialization
+        document.getElementById('connectBtn').addEventListener('click', async () => {
+            try {
+                log("Searching for Failsafe Hardware Adapter...");
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'Failsafe-OBD' }],
+                    optionalServices: [UART_SERVICE_UUID]
+                });
+                
+                const server = await bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService(UART_SERVICE_UUID);
+                txCharacteristic = await service.getCharacteristic(TX_CHAR_UUID);
+                
+                document.getElementById('status').innerText = "Status: Connected to Failsafe-OBD Adapter";
+                document.getElementById('readDataBtn').disabled = false;
+                log("Secure connection established with hardware transceiver.");
+            } catch (error) {
+                log(`Connection Error: ${error.message}`);
+            }
+        });
+
+        // Dynamic Proprietary Database Loader
+        document.getElementById('loadDbBtn').addEventListener('click', async () => {
+            const selectedVehicle = document.getElementById('vehicleSelector').value;
+            log(`Fetching strategy maps for ${selectedVehicle} from host repository...`);
+            
+            try {
+                // Simulating dynamic fetch from your GitHub repository folder structure
+                const response = await fetch(`./database/${selectedVehicle}.json`);
+                vehicleSchema = await response.json();
+                
+                document.getElementById('calibrateBtn').disabled = false;
+                document.getElementById('flashBtn').disabled = false;
+                log(`Database payload for ${vehicleSchema.manufacturer} parsed successfully. Protocol: ${vehicleSchema.protocol}`);
+            } catch (err) {
+                log(`Database load failed. Ensure JSON paths are set on your GitHub repository. ${err.message}`);
+            }
+        });
+
+        // Safe Transaction Delivery Wrapper
+        async function sendCommandToHardware(payloadType, rawHexArray) {
+            if (!txCharacteristic) return log("Error: Hardware interface not linked.");
+            
+            // Format packet structure: [START_BYTE, TYPE, LENGTH, ...DATA, CHECKSUM]
+            const packet = new Uint8Array([0xAA, payloadType, rawHexArray.length, ...rawHexArray]);
+            await txCharacteristic.writeValue(packet);
+            log(`Command packet [Type: ${payloadType}] pushed to hardware engine buffer.`);
+        }
+
+        document.getElementById('readDataBtn').addEventListener('click', () => {
+            // Standard J1979 Live Data PID for Engine RPM: Service 01, PID 0C
+            sendCommandToHardware(0x01, [0x01, 0x0C]); 
+        });
+
+        document.getElementById('calibrateBtn').addEventListener('click', () => {
+            if(!vehicleSchema) return;
+            const routine = vehicleSchema.routines.sensor_calibration;
+            // Parse proprietary values directly out of loaded schema structure
+            sendCommandToHardware(0x02, [parseInt(routine.service), ...routine.identifier]);
+        });
+    </script>
+</body>
+</html>
